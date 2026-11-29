@@ -78,7 +78,7 @@ export class BoardView {
     this.pageMm = {}; this.instr = new Instruments(this, state => this.onInstrChange(state));
     this.stampKind = 'check'; this.stampColors = {}; this.lastFeedbackToast = 0;
     this.tool = 'pen'; this.color = this.review ? '#D62F2F' : PEN_COLORS[0][1]; this.hlColor = HL_COLORS[0][1]; this.sizeIdx = 1;
-    this.pageId = null; this.view = { s: 1, tx: 0, ty: 0 }; this.q = 1; this.autoFit = true;
+    this.pageId = null; this.view = { s: 1, tx: 0, ty: 0 }; this.q = 1; this.qb = 1; this.reg = { x: 0, y: 0, w: 1000, h: 1000 }; this.regFull = true; this.autoFit = true;
     this.undoStack = []; this.redoStack = []; this.pointers = new Map();
     this.ghosts = new Map(); this.laserPts = []; this.cur = null; this.editor = null; this.hiddenId = null;
     this.following = false; this.followSeq = null; this.lastT = 0; this.lastKey = ''; this.remoteLast = null; this.fl = this.isTeacher ? { ...((store.board && store.board.follow) || {}) } : null; this.online = new Map(); this.panel = null; this.focusPerson = null;
@@ -629,7 +629,7 @@ export class BoardView {
     const s = STICKER_SIZES[this.sizeIdx], x = Math.round(Math.min(Math.max(0, p.x - s / 2), 1000 - s)), y = Math.round(Math.max(0, Math.min(p.y - s / 2, (this.page ? this.page.h : 1400) - s)));
     const o = this.store.addObject('sticker', this.pageId, { k: this.stickerKind, x, y, w: s, h: s });
     this.pushUndo({ t: 'create', id: o.id });
-    const ctx = this.cUnder.getContext('2d'); ctx.setTransform(this.q, 0, 0, this.q, 0, 0); drawObject(ctx, o);
+    const ctx = this.cUnder.getContext('2d'); this.setT(ctx); drawObject(ctx, o);
     this.thumbDirty(this.pageId); this.selectImg(o.id);
   }
 
@@ -637,7 +637,7 @@ export class BoardView {
     if (!this.isTeacher) return;
     const o = this.store.addObject('stamp', this.pageId, { k: this.stampKind, c: this.stampCol(this.stampKind), x: Math.round(p.x), y: Math.round(p.y), s: STAMP_SIZES[this.sizeIdx] });
     this.pushUndo({ t: 'create', id: o.id });
-    const ctx = this.cInk.getContext('2d'); ctx.setTransform(this.q, 0, 0, this.q, 0, 0); drawObject(ctx, o);
+    const ctx = this.cInk.getContext('2d'); this.setT(ctx); drawObject(ctx, o);
     this.thumbDirty(this.pageId);
   }
 
@@ -654,7 +654,7 @@ export class BoardView {
     this.pageId = id; this.rememberPage(id); this.cur = null; this.ghosts.clear(); this.laserPts = []; this.rectCache = null; this.clearStroke();
     this.sheet.style.width = '1000px'; this.sheet.style.height = pg.h + 'px';
     if (!keepView) { this.autoFit = true; this.fitNow(false); }
-    this.q = this.wantQ(); this.sizeCanvases(); this.renderBase(); this.renderInk(); this.renderLive();
+    this.qb = this.wantQ(); this.applyPlan(this.inkPlan()); this.renderBase(); this.renderInk(); this.renderLive();
     this.loadPageMm(pg); this.instr.fit(); this.instr.render();
     this.updatePager();
     this.store.track({ name: this.store.name, role: this.role, page: this.store.pages.indexOf(pg) + 1 });
@@ -774,17 +774,57 @@ export class BoardView {
     const maxQ = Math.min(3, Math.sqrt(9e6 / (1000 * pg.h)));
     return clamp(Math.ceil(this.view.s * dpr * 2) / 2, 1, Math.max(1, maxQ));
   }
+  // The writing layers are as sharp as the screen can show. Zoomed in far, they cover only the part of the page that is on the screen (and a margin around it),
+  // so the ink stays crisp however far the page is zoomed. The page picture underneath keeps its own, coarser resolution.
+  visRect() {
+    const { w, h } = this.stageSize(), v = this.view, pg = this.page;
+    return { x0: Math.max(0, -v.tx / v.s), y0: Math.max(0, -v.ty / v.s), x1: Math.min(1000, (w - v.tx) / v.s), y1: Math.min(pg.h, (h - v.ty) / v.s) };
+  }
+  inkPlan() {
+    const pg = this.page, BUD = 8e6;
+    if (!pg) return { q: 1, reg: { x: 0, y: 0, w: 1000, h: 1000 }, full: true };
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5), want = clamp(Math.ceil(this.view.s * dpr * 2) / 2, 1, 4);
+    if (1000 * pg.h * want * want <= BUD) return { q: want, reg: { x: 0, y: 0, w: 1000, h: pg.h }, full: true };
+    const vr = this.visRect(), mx = (vr.x1 - vr.x0) * 0.4, my = (vr.y1 - vr.y0) * 0.4;
+    const x0 = Math.max(0, Math.floor(vr.x0 - mx)), y0 = Math.max(0, Math.floor(vr.y0 - my)), x1 = Math.min(1000, Math.ceil(vr.x1 + mx)), y1 = Math.min(pg.h, Math.ceil(vr.y1 + my));
+    const reg = { x: x0, y: y0, w: Math.max(50, x1 - x0), h: Math.max(50, y1 - y0) };
+    const q = Math.max(1, Math.min(want, Math.floor(Math.sqrt(BUD / (reg.w * reg.h)) * 4) / 4));
+    return { q, reg, full: false };
+  }
+  covers(reg, vr, m) {
+    const pg = this.page;
+    return (reg.x <= 0 || reg.x <= vr.x0 - m) && (reg.y <= 0 || reg.y <= vr.y0 - m) && (reg.x + reg.w >= 1000 || reg.x + reg.w >= vr.x1 + m) && (reg.y + reg.h >= pg.h || reg.y + reg.h >= vr.y1 + m);
+  }
+  applyPlan(pl) { this.q = pl.q; this.reg = pl.reg; this.regFull = pl.full; this.sizeCanvases(); }
+  setT(ctx) { const q = this.q; ctx.setTransform(q, 0, 0, q, -this.reg.x * q, -this.reg.y * q); }
   scheduleQuality() {
+    this.checkRegion();
     clearTimeout(this.qTimer);
-    this.qTimer = setTimeout(() => {
-      const q = this.wantQ();
-      if (q !== this.q) { this.q = q; this.sizeCanvases(); this.renderBase(); this.renderInk(); this.renderLive(); }
-    }, 220);
+    this.qTimer = setTimeout(() => this.replan(), 220);
+  }
+  // moving a zoomed page past the edge of the sharp window: refresh it at once, even while the page is still moving
+  checkRegion() {
+    if (this.regFull || this.regT || !this.page) return;
+    const vr = this.visRect();
+    if (this.covers(this.reg, vr, 0.06 * (vr.x1 - vr.x0))) return;
+    this.regT = setTimeout(() => { this.regT = 0; this.replan(); }, 70);
+  }
+  replan() {
+    if (!this.page) return;
+    const qb = this.wantQ();
+    if (qb !== this.qb) { this.qb = qb; this.sizeCanvases(); this.renderBase(); this.renderInk(); this.renderLive(); return; }
+    const pl = this.inkPlan(), vr = this.visRect();
+    const keep = Math.abs(pl.q - this.q) < 0.01 && pl.full === this.regFull && (pl.full || this.covers(this.reg, vr, 0.06 * (vr.x1 - vr.x0)));
+    if (!keep) { this.applyPlan(pl); this.renderInk(); this.renderLive(); }
   }
   sizeCanvases() {
     const pg = this.page; if (!pg) return;
-    const W = Math.round(1000 * this.q), H = Math.round(pg.h * this.q);
-    for (const c of [this.cBase, this.cUnder, this.cHl, this.cInk, this.cStroke, this.cLive]) { c.width = W; c.height = H; }
+    this.cBase.width = Math.round(1000 * this.qb); this.cBase.height = Math.round(pg.h * this.qb);
+    const r = this.reg, W = Math.round(r.w * this.q), H = Math.round(r.h * this.q);
+    for (const c of [this.cUnder, this.cHl, this.cInk, this.cStroke, this.cLive]) {
+      c.width = W; c.height = H;
+      c.style.left = r.x + 'px'; c.style.top = r.y + 'px'; c.style.width = r.w + 'px'; c.style.height = r.h + 'px';
+    }
     this.strokeIdx = 1;
   }
 
@@ -844,7 +884,7 @@ export class BoardView {
   // ===================================================================== rendering
   async renderBase() {
     const pg = this.page; if (!pg) return;
-    const tok = ++this.baseTok, c = this.cBase, ctx = c.getContext('2d'), q = this.q;
+    const tok = ++this.baseTok, c = this.cBase, ctx = c.getContext('2d'), q = this.qb;
     ctx.setTransform(q, 0, 0, q, 0, 0);
     if (pg.kind === 'blank' || pg.kind === 'lined' || pg.kind === 'grid') { drawPatternBase(ctx, pg.kind, 1000, pg.h); this.loadingEl.hidden = true; return; }
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1000, pg.h);
@@ -869,7 +909,7 @@ export class BoardView {
   renderInk() {
     if (!this.pageId) return;
     const ctx = this.cInk.getContext('2d'), uctx = this.cUnder.getContext('2d'), hctx = this.cHl.getContext('2d'), q = this.q;
-    for (const [c, x] of [[this.cInk, ctx], [this.cUnder, uctx], [this.cHl, hctx]]) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(q, 0, 0, q, 0, 0); }
+    for (const [c, x] of [[this.cInk, ctx], [this.cUnder, uctx], [this.cHl, hctx]]) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); this.setT(x); }
     const fp = this.focusPerson, list = this.store.pageObjects(this.pageId).filter(o => !o.deleted && o.id !== this.hiddenId);
     const opt = o => (fp && o.participant_id !== fp ? { alpha: 0.18 } : undefined);
     for (const o of list) if (DECOR(o)) drawObject(uctx, o, opt(o));                       // pictures, stickers and tape at the bottom,
@@ -884,8 +924,8 @@ export class BoardView {
     const xs = [p[(n - 1) * st]], ys = [p[(n - 1) * st + 1]];
     if (n >= 2) { xs.push(p[(n - 2) * st]); ys.push(p[(n - 2) * st + 1]); }
     if (pred) for (const t of pred) { xs.push(t.x); ys.push(t.y); }
-    const pad = d.s * 1.6 + 4, x0 = Math.max(0, Math.floor((Math.min(...xs) - pad) * q)), y0 = Math.max(0, Math.floor((Math.min(...ys) - pad) * q));
-    return { x: x0, y: y0, w: Math.max(1, Math.min(c.width, Math.ceil((Math.max(...xs) + pad) * q)) - x0), h: Math.max(1, Math.min(c.height, Math.ceil((Math.max(...ys) + pad) * q)) - y0) };
+    const pad = d.s * 1.6 + 4, rx = this.reg.x, ry = this.reg.y, x0 = Math.max(0, Math.floor((Math.min(...xs) - pad - rx) * q)), y0 = Math.max(0, Math.floor((Math.min(...ys) - pad - ry) * q));
+    return { x: x0, y: y0, w: Math.max(1, Math.min(c.width, Math.ceil((Math.max(...xs) + pad - rx) * q)) - x0), h: Math.max(1, Math.min(c.height, Math.ceil((Math.max(...ys) + pad - ry) * q)) - y0) };
   }
   requestLive() { if (this.liveQueued) return; this.liveQueued = true; requestAnimationFrame(() => { this.liveQueued = false; this.renderLive(); }); }
 
@@ -905,7 +945,7 @@ export class BoardView {
     if (simple && this._tipBox) ctx.clearRect(this._tipBox.x, this._tipBox.y, this._tipBox.w, this._tipBox.h); else ctx.clearRect(0, 0, c.width, c.height);
     this._tipBox = null;
     if (!this.pageId) return;
-    ctx.setTransform(q, 0, 0, q, 0, 0);
+    this.setT(ctx);
     let again = false;
     for (const [id, g] of this.ghosts) {
       if (now - g.t > 15000) { this.ghosts.delete(id); continue; }
@@ -915,7 +955,7 @@ export class BoardView {
     if (this.cur) {
       if (this.cur.type === 'pen' || this.cur.type === 'highlighter') {
         // the finished part goes onto the stroke canvas once; only the tip is redrawn each frame
-        const sc = this.strokeCtx(); sc.setTransform(q, 0, 0, q, 0, 0);
+        const sc = this.strokeCtx(); this.setT(sc);
         this.cStroke.style.opacity = this.cur.type === 'highlighter' ? '0.55' : '';
         this.cStroke.style.zIndex = this.cur.type === 'highlighter' ? '2' : '4'; this.cStroke.style.mixBlendMode = this.cur.type === 'highlighter' ? 'multiply' : '';      // highlighting stays under the pen even while it is being drawn
         this.strokeIdx = strokeInc(sc, this.cur, this.strokeIdx); this.strokeDirty = true;
@@ -1324,7 +1364,7 @@ export class BoardView {
     this.pushUndo({ t: 'create', id: o.id });
     this.lastStroke = (c.type === 'pen' || c.type === 'highlighter') && this.curByPen ? { id: o.id, t: performance.now() } : null;     // (for "hold a finger to make it straight")
     if (this.pageId === c.page_id) {
-      const ctx = (HLAYER(o) ? this.cHl : UNDER(o) ? this.cUnder : this.cInk).getContext('2d'); ctx.setTransform(this.q, 0, 0, this.q, 0, 0); drawObject(ctx, o);
+      const ctx = (HLAYER(o) ? this.cHl : UNDER(o) ? this.cUnder : this.cInk).getContext('2d'); this.setT(ctx); drawObject(ctx, o);
     }
     this.clearStroke();
     this.thumbDirty(c.page_id);
