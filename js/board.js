@@ -168,7 +168,7 @@ export class BoardView {
     this.root.replaceChildren(this.el);
 
     const s = this.stage;
-    s.addEventListener('pointerdown', e => this.onDown(e));
+    s.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.zoom-pill, .sel-bar')) return; this.onDown(e); });      // (the buttons floating on the page are not the page: pressing one must not start writing or take the pointer, or the button never gets its click)
     s.addEventListener('pointermove', e => this.onMove(e));
     s.addEventListener('pointerup', e => this.onUp(e));
     s.addEventListener('pointercancel', e => this.onUp(e, true));
