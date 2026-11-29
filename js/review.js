@@ -194,7 +194,7 @@ export class ReviewView {
     this.elMaster.replaceChildren(
       h('div', { class: 'rvm-head' }, h('div', null, h('b', null, 'The assignment'), h('span', { class: 'hint' }, `${ps.length} page${ps.length === 1 ? '' : 's'}. This is what every student gets as their own copy. Write on it, add pages or change it before students open it: they will see your changes.`)),
         h('button', { class: 'btn primary', disabled: !ps.length, onclick: () => this.openMaster() }, iconEl('pen', 18), 'Open and edit the assignment')),
-      ps.length ? strip : h('p', { class: 'hint' }, 'No pages yet. Press Add pages above.'), ps.length > shown.length ? h('span', { class: 'hint' }, `and ${ps.length - shown.length} more pages`) : null);
+      ps.length ? strip : h('p', { class: 'hint' }, 'No pages yet. Press Add pages above.'), ...(ps.length > shown.length ? [h('span', { class: 'hint' }, `and ${ps.length - shown.length} more pages`)] : []));
     shown.forEach((pg, i) => { const cv = strip.children[i].firstChild; this.renderer.draw(cv, pg, this.store.pageObjects(pg.id, null).filter(o => !o.deleted)).catch(() => {}); });
   }
   openMaster(pageId = null) {
