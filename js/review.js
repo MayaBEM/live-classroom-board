@@ -26,14 +26,15 @@ export class ReviewView {
   async start() {
     const st = this.store;
     try {
-      if (st.board.class_id) this.roster = (await boardRoster(this.sb, st.board)).map(r => r.first_name);
+      this.roster = (await boardRoster(this.sb, st.board)).map(r => r.first_name);       // (for a board of a class, or of the students ticked for it)
     } catch (e) { /* roster is optional */ }
     this.timerCtl = new TimerController({ store: st, sb: this.sb, isTeacher: true });
     this.unsubs = [
       st.on('objects', pids => this.onObjects(pids)),
       st.on('participants', () => this.onPeople()),
       st.on('board', () => this.renderHeader()),
-      st.on('pages', () => { this.renderHeader(); this.refreshAll(); }),
+      st.on('pages', () => { this.renderHeader(); this.refreshAll(); this.renderMaster(); }),
+      st.on('objects', () => { if (!this.view) { clearTimeout(this._mt); this._mt = setTimeout(() => this.renderMaster(), 900); } }),
       st.on('sync', s => { if (this.elStatus) this.elStatus.textContent = s === 'offline' ? 'Offline' : s === 'saving' ? 'Saving…' : 'Live'; }),
     ];
     this.tick = setInterval(() => this.onPeople(true), 15000);
@@ -65,13 +66,14 @@ export class ReviewView {
     this.elSummary = h('div', { class: 'rv-sum' });
     this.elTools = h('div', { class: 'rv-tools' });
     this.elGrid = h('div', { class: 'rv-grid' });
+    this.elMaster = h('section', { class: 'rv-master', 'aria-label': 'The assignment' });
     this.root.replaceChildren(h('div', { class: 'dash rv' },
       h('div', { class: 'dash-top' }, h('div', { style: { display: 'flex', alignItems: 'center', gap: '12px' } },
         h('button', { class: 'btn quiet sm', onclick: () => this.onExit(), 'aria-label': 'Back to my boards' }, iconEl('back', 18), 'Boards'),
         h('a', { class: 'brand', href: '#', 'aria-label': 'Bright EngMath' }, h('img', { class: 'mark', src: asset('img/logo-mark.png'), alt: '' }), h('img', { class: 'word', src: asset('img/logo-word.png'), alt: 'Bright EngMath' }))),
         this.elHead),
-      h('main', { class: 'dash-main rv-main' }, this.elSummary, this.elTools, this.elGrid)));
-    this.renderHeader(); this.renderTools(); this.renderGrid();
+      h('main', { class: 'dash-main rv-main' }, this.elMaster, this.elSummary, this.elTools, this.elGrid)));
+    this.renderHeader(); this.renderMaster(); this.renderTools(); this.renderGrid();
   }
 
   renderHeader() {
@@ -181,6 +183,27 @@ export class ReviewView {
     for (const p of this.people()) { const c = this.cards.get(p.id); if (c) this.updateCard(c, p); }
     this.renderSummary();
     if (this.filter !== 'all') this.renderGrid();
+  }
+
+  // ----------------------------------------------------------------- the assignment itself (the master pages)
+  // What every student gets. The teacher can look at it, write on it, add or delete pages, before any student has opened it.
+  renderMaster() {
+    if (!this.elMaster || !this.elMaster.isConnected) return;
+    const ps = this.store.pages, shown = ps.slice(0, 10);
+    const strip = h('div', { class: 'rvm-strip' }, shown.map((pg, i) => { const cv = h('canvas', { width: 160, height: Math.max(60, Math.round(160 * pg.h / 1000)) }); return h('button', { class: 'rvm-page', title: `Open page ${i + 1}`, 'aria-label': `Open page ${i + 1} of the assignment`, onclick: () => this.openMaster(pg.id) }, cv, h('span', { class: 'num' }, i + 1)); }));
+    this.elMaster.replaceChildren(
+      h('div', { class: 'rvm-head' }, h('div', null, h('b', null, 'The assignment'), h('span', { class: 'hint' }, `${ps.length} page${ps.length === 1 ? '' : 's'}. This is what every student gets as their own copy. Write on it, add pages or change it before students open it: they will see your changes.`)),
+        h('button', { class: 'btn primary', disabled: !ps.length, onclick: () => this.openMaster() }, iconEl('pen', 18), 'Open and edit the assignment')),
+      ps.length ? strip : h('p', { class: 'hint' }, 'No pages yet. Press Add pages above.'), ps.length > shown.length ? h('span', { class: 'hint' }, `and ${ps.length - shown.length} more pages`) : null);
+    shown.forEach((pg, i) => { const cv = strip.children[i].firstChild; this.renderer.draw(cv, pg, this.store.pageObjects(pg.id, null).filter(o => !o.deleted)).catch(() => {}); });
+  }
+  openMaster(pageId = null) {
+    if (this.view) { this.view.destroy(); this.view = null; }
+    this.store.scopeId = null; this.store.cache.clear();
+    this.view = new BoardView({ sb: this.sb, store: this.store, role: 'teacher', root: this.root, embedded: true, renderer: this.renderer, master: true, onExit: () => this.backToGrid() });
+    this.view.start();
+    if (pageId && this.store.pages.some(x => x.id === pageId)) this.view.setPage(pageId);
+    this.view.setTool('pen');
   }
 
   // ----------------------------------------------------------------- one student

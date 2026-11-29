@@ -1146,3 +1146,14 @@ input, textarea, select { font-size: max(16px, 1em); }
 .b-pop .cedit { margin-left: 2px; }
 @media (pointer: coarse) { .sw-del { width: 22px; height: 22px; top: -9px; right: -9px; font-size: 16px; } }
 .sw-wrap > .sw { display: block; }
+
+/* the assignment itself, at the top of the class overview */
+.rv-master { background: #fff; border: 1px solid var(--hair); box-shadow: var(--shadow-1); padding: 12px 14px; margin-bottom: 14px; display: grid; gap: 10px; }
+.rvm-head { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.rvm-head > div { display: grid; gap: 2px; min-width: 0; flex: 1 1 320px; }
+.rvm-head b { font-size: 18px; }
+.rvm-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.rvm-page { position: relative; flex: none; width: 96px; padding: 0; background: #fff; border: 1px solid var(--hair); box-shadow: 0 1px 3px rgba(30,30,20,.2); cursor: pointer; }
+.rvm-page:hover { border-color: var(--orange); outline: 2px solid var(--orange); }
+.rvm-page canvas { display: block; width: 100%; height: auto; }
+.rvm-page .num { position: absolute; left: 0; bottom: 0; background: var(--ink); color: #fff; font-size: 11px; font-weight: 600; padding: 0 5px; }

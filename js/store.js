@@ -106,7 +106,8 @@ export class Store {
     const key = pid + '|' + (scope || '');
     let a = this.cache.get(key);
     if (!a) {
-      a = []; for (const o of this.objs.values()) if (o.page_id === pid && (o.scope_id || null) === (scope || null)) a.push(o);
+      a = []; const withMaster = !!scope && this.mode === 'assignment';          // a copy also shows what the teacher put on the assignment itself (the master layer)
+      for (const o of this.objs.values()) if (o.page_id === pid && ((o.scope_id || null) === (scope || null) || (withMaster && !o.scope_id))) a.push(o);
       a.sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1));
       this.cache.set(key, a);
     }
@@ -252,7 +253,7 @@ export class Store {
     const assign = this.mode === 'assignment', teacher = this.role === 'teacher';
     const o = norm({
       id, board_id: this.boardId, page_id: pageId, participant_id: teacher ? null : this.participantId,
-      scope_id: assign ? (teacher ? this.scopeId : this.participantId) : null, is_feedback: assign && teacher,
+      scope_id: assign ? (teacher ? this.scopeId : this.participantId) : null, is_feedback: assign && teacher && !!this.scopeId,
       author: this.name, type, data, deleted: false, created_at: new Date().toISOString(), hidden_from_students: teacher && this.privateMode,
     });
     this.objs.set(id, o); this.invalidate(pageId); this.markDirty(id, 'full');
@@ -294,7 +295,7 @@ export class Store {
     o.data = data; o._b = null; this.invalidate(o.page_id); this.markDirty(id, 'full');
   }
   canEdit(o) {
-    if (this.role === 'teacher') return true;   // the teacher owns the room: she can erase, move or change anything, including what a student wrote or added (Undo brings it back)
+    if (this.role === 'teacher') return !(this.mode === 'assignment' && this.scopeId && !o.scope_id);   // (inside a student's copy the master layer is left alone: open the assignment itself to change it)   // the teacher owns the room: she can erase, move or change anything, including what a student wrote or added (Undo brings it back)
     return !o.is_feedback && !!o.participant_id && o.participant_id === this.participantId;
   }
 

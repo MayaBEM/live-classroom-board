@@ -68,11 +68,11 @@ function pointInPoly(x, y, poly) {
 
 export class BoardView {
   // embedded: the review screen owns the store; studentNav: { name, index, count, prev(), next(), back() } for a teacher looking at one student's copy
-  constructor({ sb, store, role, root, onExit, code, embedded = false, renderer = null, studentNav = null, onBack = null, workPanel = null, onSwitch = null }) {
-    Object.assign(this, { sb, store, role, root, onExit, code, embedded, studentNav, onBack, workPanel, onSwitch });
+  constructor({ sb, store, role, root, onExit, code, embedded = false, renderer = null, studentNav = null, onBack = null, workPanel = null, onSwitch = null, master = false }) {
+    Object.assign(this, { sb, store, role, root, onExit, code, embedded, studentNav, onBack, workPanel, onSwitch, master });
     this.isTeacher = role === 'teacher';
     this.assign = store.mode === 'assignment';
-    this.review = this.isTeacher && this.assign;        // teacher looking at one student's copy
+    this.review = this.isTeacher && this.assign && !this.master;        // teacher looking at one student's copy (master: the assignment itself, edited like a live board)
     this.copy = !this.isTeacher && this.assign;         // a student's own copy
     this.renderer = renderer || new PageRenderer(sb);
     this.pageMm = {}; this.instr = new Instruments(this, state => this.onInstrChange(state));
@@ -228,7 +228,7 @@ export class BoardView {
       Rt.push(this.elDueTag, this.elScoreTag, this.btnFeedback, this.elLockTag, this.btnSubmit, this.btnPages);
     } else {
       this.elLockTag.append(iconEl('lock', 16), h('span', { class: 'lbl long' }, 'Writing is locked'), h('span', { class: 'lbl short' }, 'Locked'));
-      if (this.isTeacher) L.push(tb('back', 'Back to my boards', () => this.onExit()));
+      if (this.isTeacher) L.push(tb('back', this.master ? 'Back to the assignment' : 'Back to my boards', () => this.onExit()));
       else if (this.onBack) L.push(tb('back', 'My boards', () => this.exitBoard()));
       const titleEl = h('span', { class: 'title', title: st.board.title }, st.board.title);
       if (this.isTeacher) {   // the teacher can tap the name to change it

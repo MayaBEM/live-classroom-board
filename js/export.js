@@ -69,7 +69,7 @@ export async function buildPdf({ sb, store, students, onlyWritten, onProgress, i
       const pg = pages[i], objs = store.pageObjects(pg.id, st.id).filter(o => !o.deleted);
       done++;
       onProgress(`${st.name}: page ${i + 1} of ${pages.length}`, done / total);
-      if (onlyWritten && !objs.length) continue;
+      if (onlyWritten && !objs.some(o => o.scope_id)) continue;           // (the teacher's master layer does not count as the student's writing)
       const footer = `${st.name}   |   ${store.board.title}   |   page ${i + 1}` + (st.score ? `   |   Score ${st.score}` : '');
       await addCanvas(await renderPageFull(sb, pg, objs, W, footer));
     }
