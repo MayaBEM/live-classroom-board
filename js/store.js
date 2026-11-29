@@ -9,6 +9,13 @@ const SAVE_AFTER = 3000, SAVE_MAX = 8000;   // ms
 const rowOf = o => ({ id: o.id, board_id: o.board_id, page_id: o.page_id, participant_id: o.participant_id, scope_id: o.scope_id || null, is_feedback: !!o.is_feedback, hidden_from_students: !!o.hidden_from_students, type: o.type, data: o.data, deleted: !!o.deleted, created_at: o.created_at });
 const norm = r => ({ ...r, t: Date.parse(r.created_at) || Date.now(), _b: null });
 
+// the board without the teacher's moving view (page, centre, size, time): when only that changed, nothing else on the screen needs to be rebuilt
+const sameBoard = (a, b) => {
+  if (!a || !b) return false;
+  const strip = x => { const { follow, ...rest } = x; const { page, cx, cy, vw, vh, t, ...f } = follow || {}; return JSON.stringify({ ...rest, follow: f }); };
+  return strip(a) === strip(b);
+};
+
 export class Store {
   constructor(sb, { boardId, role, participantId = null, name = 'Teacher' }) {
     this.sb = sb; this.boardId = boardId; this.role = role; this.participantId = participantId; this.name = name;
@@ -125,10 +132,10 @@ export class Store {
       ]);
       if (b.error || p.error) throw (b.error || p.error);
       if (!b.data) { this.emit('removed'); return; }
-      const bc = JSON.stringify(b.data) !== JSON.stringify(this.board);
+      const prev = this.board, bc = JSON.stringify(b.data) !== JSON.stringify(prev), same = sameBoard(prev, b.data);
       this.board = b.data;
       if (JSON.stringify(p.data) !== JSON.stringify(this.allPages)) { this.pages = p.data; this.emit('pages'); }
-      if (bc) this.emit('board');
+      if (bc) this.emit(same ? 'follow' : 'board');
       if (full || !this.cursor) { await this.loadPeople(); await this.fetchObjects(null, true); }
       else if (this.role === 'teacher' && this.mode === 'assignment') await this.loadPeople();
       else await this.fetchObjects(new Date(Date.parse(this.cursor) - 4000).toISOString(), false);
@@ -245,7 +252,7 @@ export class Store {
   }
   onBoardEvent(p) {
     if (p.eventType === 'DELETE') { this.emit('removed'); return; }
-    this.board = p.new; this.emit('board');
+    const prev = this.board; this.board = p.new; this.emit(sameBoard(prev, p.new) ? 'follow' : 'board');     // (only the teacher's view moved: a light event, not a rebuild of the whole screen)
   }
 
   // ---------------------------------------------------------------- local changes

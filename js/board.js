@@ -81,7 +81,7 @@ export class BoardView {
     this.pageId = null; this.view = { s: 1, tx: 0, ty: 0 }; this.q = 1; this.autoFit = true;
     this.undoStack = []; this.redoStack = []; this.pointers = new Map();
     this.ghosts = new Map(); this.laserPts = []; this.cur = null; this.editor = null; this.hiddenId = null;
-    this.following = false; this.followSeq = null; this.online = new Map(); this.panel = null; this.focusPerson = null;
+    this.following = false; this.followSeq = null; this.lastT = 0; this.lastKey = ''; this.remoteLast = null; this.fl = this.isTeacher ? { ...((st.board && st.board.follow) || {}) } : null; this.online = new Map(); this.panel = null; this.focusPerson = null;
     this.tap = new TwoFingerTap(); this.palmAt = -1e9; this.imgSel = null; this.imgDrag = null; this.sel = new Set(); this.selDrag = null; this.lasso = null; this.pageSel = null; try { this.shapeFill = Math.min(2, Math.max(0, parseInt(localStorage.getItem('bem-shape-fill') || '0', 10) || 0)); } catch (e) { this.shapeFill = 0; } this.recentColors = loadRecent();
     this.eraseMode = (() => { try { return localStorage.getItem('bem-erase-mode') === 'whole' ? 'whole' : 'part'; } catch (e) { return 'part'; } })(); this.eraseSizeIdx = 1; this.popOpen = true; this.stickerKind = 'bunny'; this.stickerGroup = 'cute'; this.tapeKind = 'gingham'; this.eraseIds = null; this.eraseAdd = null; this.eraseLast = null; this.baseTok = 0; this.thumbs = new Map(); this.thumbQueue = []; this.thumbBusy = 0;
     this.participants = []; this.spaceDown = false;
@@ -95,6 +95,7 @@ export class BoardView {
     const st = this.store;
     this.instr.attach(this.overlay);
     if (this.isTeacher && !this.assign && !this.review) setTimeout(() => this.syncInstrShare(), 300);
+    if (this.isTeacher && !this.assign) this.fbeat = setInterval(() => { if (this.fl.on && this.pageId && document.visibilityState === 'visible') this.store.sendView(this.currentViewPayload()); }, 1500);     // the teacher's view is repeated every moment: a lost message or a late student catches up at once
     this.timerCtl = new TimerController({ store: st, sb: this.sb, isTeacher: this.isTeacher });
     this.renderTop(); this.renderRail(); this.renderOpts(); this.placePop();
     this.ro2 = new ResizeObserver(() => { this.fitTop(); this.placePop(); }); this.ro2.observe(this.elTop);
@@ -104,6 +105,7 @@ export class BoardView {
       st.on('objects', (pids, id) => this.onObjects(pids, id)),
       st.on('pages', () => this.onPages()),
       st.on('board', () => this.onBoard()),
+      st.on('follow', () => this.syncFollow()),
       st.on('sync', s => this.renderStatus(s)),
       st.on('live', p => this.onLive(p)),
       st.on('laser', p => this.onLaser(p)),
@@ -134,7 +136,7 @@ export class BoardView {
     document.body.classList.remove('in-board');
     this.unsubs.forEach(u => u()); this.ro.disconnect(); if (this.ro2) this.ro2.disconnect();
     document.removeEventListener('keydown', this.keyHandler); document.removeEventListener('keyup', this.keyUp);
-    clearInterval(this.tick); clearInterval(this.lockTimer); clearInterval(this.shareTimer); clearInterval(this.fitTimer);
+    clearInterval(this.tick); clearInterval(this.lockTimer); clearInterval(this.shareTimer); clearInterval(this.fitTimer); clearInterval(this.fbeat); cancelAnimationFrame(this.rafR);
     this.instr.detach(); this.timerCtl.destroy();
     if (this.review) this.store.unwatch();
     if (!this.embedded) this.store.close();
@@ -239,7 +241,7 @@ export class BoardView {
       L.push(brand, titleEl, this.elStatus);
       Rt.push(this.elFollowTag, this.btnBackToTeacher, this.elLockTag);
       if (this.isTeacher) {
-        this.btnFollow = tb('follow', 'Follow me', () => this.toggleFollow()); this.btnFollow.setAttribute('aria-pressed', 'false'); this.btnFollow.title = 'Follow me: students see the page and zoom you are looking at';
+        this.btnFollow = tb('follow', 'Follow me', () => this.followDialog()); this.btnFollow.setAttribute('aria-pressed', 'false'); this.btnFollow.title = 'Follow me: students see the page and zoom you are looking at';
         this.btnLock = tb('lock', 'Lock writing', () => this.toggleLock()); this.btnLock.setAttribute('aria-pressed', 'false');
         this.btnClear = tb('clear', 'Clear the board', () => this.clearDialog());
         this.btnShare = tb('share', 'Share with students', () => this.shareDialog());
@@ -277,7 +279,7 @@ export class BoardView {
 
   updateTopState() {
     const b = this.store.board; if (!b) return;
-    const f = b.follow || {};
+    const f = this.isTeacher ? this.fl : (b.follow || {});
     if (this.review) {
       const p = this.store.participantsMap.get(this.store.scopeId) || {};
       const online = p.last_seen && Date.now() - Date.parse(p.last_seen) < 75000;
@@ -311,15 +313,16 @@ export class BoardView {
       } else this.banner.hidden = true;
     } else if (this.isTeacher) {
       this.btnFollow.setAttribute('aria-pressed', String(!!f.on)); this.btnFollow.classList.toggle('on', !!f.on);
-      this.btnFollow.querySelector('.lbl').textContent = f.on ? 'Following: ON' : 'Follow me';
+      this.btnFollow.querySelector('.lbl').textContent = f.on ? (f.lock ? 'Locked on me' : 'Following: ON') : 'Follow me';
       this.btnLock.setAttribute('aria-pressed', String(b.locked)); this.btnLock.classList.toggle('on', b.locked);
       this.btnLock.replaceChildren(iconEl(b.locked ? 'lock' : 'unlock', 22), h('span', { class: 'lbl' }, b.locked ? 'Writing locked' : 'Lock writing')); this.btnLock.title = b.locked ? 'Writing is locked. Tap to let students write' : 'Lock writing';
     } else {
       this.elLockTag.hidden = !b.locked;
       const on = !!f.on;
       this.elFollowTag.hidden = !(on && this.following);
-      this.elFollowTag.replaceChildren(iconEl('follow', 16), h('span', { class: 'lbl long' }, 'Following your teacher'), h('span', { class: 'lbl short' }, 'Following'));
+      this.elFollowTag.replaceChildren(iconEl('follow', 16), h('span', { class: 'lbl long' }, f.lock ? 'You see your teacher\'s screen' : 'Following your teacher'), h('span', { class: 'lbl short' }, f.lock ? 'Teacher\'s screen' : 'Following'));
       this.btnBackToTeacher.hidden = !(on && !this.following);
+      this.stage.classList.toggle('view-locked', this.viewLocked);
     }
   }
 
@@ -645,6 +648,7 @@ export class BoardView {
 
   setPage(id, { keepView = false, user = false } = {}) {
     const pg = this.store.pages.find(p => p.id === id); if (!pg) return;
+    if (user && this.viewLocked) { toast('Your teacher is showing this page.'); return; }
     if (user) this.userMoved();
     this.commitEditor(); this.clearSel();
     this.pageId = id; this.rememberPage(id); this.cur = null; this.ghosts.clear(); this.laserPts = []; this.rectCache = null; this.clearStroke();
@@ -705,13 +709,14 @@ export class BoardView {
     if (!ps.length) { this.pageId = null; this.showEmpty(); this.renderPanel(); return; }
     if (!ps.some(p => p.id === this.pageId)) this.setPage(this.resumeId(ps) || ps[0].id);
     else if (this.page && this.sheet.style.height !== this.page.h + 'px') this.setPage(this.pageId);
+    if (!this.isTeacher && this.following && this.remoteLast) this.onRemoteView(this.remoteLast, true);
     this.updatePager();
     this.renderPanel();
   }
 
   placePop() { if (this.elOpts && this.elTop) this.elOpts.style.top = (this.elTop.offsetHeight + 10) + 'px'; }
 
-  onResize() { this.rectCache = null; this.placePop(); if (this.autoFit && this.page) { this.fitNow(false); this.applyView(); } }
+  onResize() { this.rectCache = null; this.placePop(); if (!this.isTeacher && this.following && this.remoteLast && this.page) { this.applyRemoteView(this.remoteLast, true); return; } if (this.autoFit && this.page) { this.fitNow(false); this.applyView(); } }
 
   stageSize() { return { w: this.stage.clientWidth || 800, h: this.stage.clientHeight || 600 }; }
 
@@ -729,7 +734,7 @@ export class BoardView {
     const { w, h } = this.stageSize(), s = this.fitScale(), top = this.insetTop(), bot = this.insetBottom();
     this.view = { s, tx: (w - 1000 * s) / 2, ty: Math.max(12, top + (h - top - bot - pg.h * s) / 2) };
   }
-  fit() { this.userMoved(); this.autoFit = true; this.fitNow(); this.applyView(); }
+  fit() { if (this.viewLocked) return; this.userMoved(); this.autoFit = true; this.fitNow(); this.applyView(); }
 
   // The page stays whole and centred: you cannot zoom out past "fit", and when it is smaller than the screen it cannot be pushed around.
   // Zoomed in, it can only move until its edges reach the edges of the screen.
@@ -761,7 +766,7 @@ export class BoardView {
     v.tx = cx - (cx - v.tx) * k; v.ty = cy - (cy - v.ty) * k; v.s = ns;
     this.autoFit = false; this.applyView();
   }
-  zoomStep(f) { this.userMoved(); const { w, h } = this.stageSize(); this.zoomAt(f, w / 2, h / 2); }
+  zoomStep(f) { if (this.viewLocked) return; this.userMoved(); const { w, h } = this.stageSize(); this.zoomAt(f, w / 2, h / 2); }
 
   wantQ() {
     const pg = this.page; if (!pg) return 1;
@@ -950,64 +955,105 @@ export class BoardView {
   onBoard(first = false) {
     const b = this.store.board;
     if (!first) { this.renderRail(); this.renderOpts(); }
-    if (!this.isTeacher && !this.assign) {
-      const f = b.follow || {};
-      if (f.on) {
-        if (f.seq !== this.followSeq) { this.followSeq = f.seq; this.following = true; }
-        if (this.following) this.applyRemoteView(f);
-      } else { this.following = false; this.followSeq = null; }
-    }
+    this.syncFollow(true);
     if (this.locked && this.tool !== 'move') this.setTool('move');
     this.updateTopState();
     if (this.panel === 'people') this.renderPanel();
   }
 
-  userMoved() { if (!this.isTeacher && this.following) { this.following = false; this.updateTopState(); } }
-  rejoinTeacher() { const f = this.store.board.follow || {}; this.following = true; this.applyRemoteView(f); this.updateTopState(); }
+  get viewLocked() { const f = (this.store.board && this.store.board.follow) || {}; return !this.isTeacher && !this.assign && !!f.on && !!f.lock; }
+  // a student: the teacher's follow settings changed (or only the teacher's view moved)
+  syncFollow(full = false) {
+    if (this.isTeacher || this.assign) return;
+    const f = this.store.board.follow || {};
+    if (f.on) {
+      const fresh = f.seq !== this.followSeq;
+      if (fresh) { this.followSeq = f.seq; this.following = true; this.lastT = 0; this.lastKey = ''; }
+      if (f.lock && !this.following) this.following = true;
+      if (this.following && (fresh || f.t)) this.onRemoteView(f, fresh);
+    } else { this.following = false; this.followSeq = null; this.remoteLast = null; }
+    if (full) return;
+    this.updateTopState();
+  }
 
-  onRemoteView(v) { if (!this.isTeacher && this.following) this.applyRemoteView(v); }
+  userMoved() { if (!this.isTeacher && this.following && !this.viewLocked) { this.following = false; this.updateTopState(); } }
+  rejoinTeacher() { const f = this.store.board.follow || {}; this.following = true; this.lastKey = ''; this.applyRemoteView(this.remoteLast || f, true); this.updateTopState(); }
 
-  applyRemoteView(v) {
+  // the newest view from the teacher wins: older or repeated messages (a late database copy, a message that arrived out of order) are ignored
+  onRemoteView(v, force = false) {
+    if (this.isTeacher || !this.following || !v || !v.page || !v.vw) return;
+    const t = v.t || 0;
+    if (t && t <= this.lastT && !force) return;
+    if (t) this.lastT = Math.max(this.lastT, t);
+    this.remoteLast = v;
+    this.pendV = v; this.pendForce = this.pendForce || force;
+    if (this.rafR) return;
+    this.rafR = requestAnimationFrame(() => {      // at most once per screen refresh, always the newest view
+      this.rafR = 0; const pv = this.pendV, pf = this.pendForce; this.pendV = null; this.pendForce = false;
+      if (this.following && pv) this.applyRemoteView(pv, pf);
+    });
+  }
+
+  applyRemoteView(v, force = false) {
     if (!v || !v.page || !v.vw) return;
     if (!this.store.pages.some(p => p.id === v.page)) return;
+    const key = [v.page, v.cx, v.cy, v.vw, v.vh].map(x => typeof x === 'number' ? Math.round(x * 10) : x).join('|');
+    if (!force && key === this.lastKey) return;
+    this.lastKey = key;
     if (v.page !== this.pageId) this.setPage(v.page, { keepView: true });
-    const pg = this.store.pages.find(p => p.id === v.page), { w, h } = this.stageSize();
+    const pg = this.store.pages.find(p => p.id === v.page), { w, h } = this.stageSize(), top = this.insetTop(), bot = this.insetBottom(), ah = Math.max(60, h - top - bot);
     // show the part of the page the teacher is looking at (fits phones and tablets too)
     const x0 = Math.max(0, v.cx - v.vw / 2), x1 = Math.min(1000, v.cx + v.vw / 2);
     const y0 = Math.max(0, v.cy - v.vh / 2), y1 = Math.min(pg.h, v.cy + v.vh / 2);
     const iw = Math.max(50, x1 - x0), ih = Math.max(50, y1 - y0), pad = w < 600 ? 8 : 20;
-    const s = clamp(Math.min((w - pad * 2) / iw, (h - pad * 2) / ih), MIN_S, MAX_S);
-    this.view = { s, tx: w / 2 - (x0 + iw / 2) * s, ty: h / 2 - (y0 + ih / 2) * s };
+    const s = clamp(Math.min((w - pad * 2) / iw, (ah - pad * 2) / ih), MIN_S, MAX_S);
+    this.view = { s, tx: w / 2 - (x0 + iw / 2) * s, ty: top + ah / 2 - (y0 + ih / 2) * s };
     this.autoFit = false; this.applyView(true);
   }
 
+  // what the teacher sees right now: the page, the middle of the area in view, and how much of the page is in view (the part under the buttons is not counted)
   currentViewPayload() {
-    const { w, h } = this.stageSize(), v = this.view;
-    return { page: this.pageId, cx: (w / 2 - v.tx) / v.s, cy: (h / 2 - v.ty) / v.s, vw: w / v.s, vh: h / v.s };
+    const { w, h } = this.stageSize(), v = this.view, top = this.insetTop(), bot = this.insetBottom(), ah = Math.max(60, h - top - bot);
+    this.vt = Math.max(Date.now(), (this.vt || 0) + 1);
+    return { page: this.pageId, cx: (w / 2 - v.tx) / v.s, cy: (top + ah / 2 - v.ty) / v.s, vw: w / v.s, vh: ah / v.s, t: this.vt };
   }
 
   broadcastView(now = false) {
-    if (!this.isTeacher || !this.store.board || !this.store.board.follow || !this.store.board.follow.on || !this.pageId) return;
-    if (!this.sendViewT) this.sendViewT = throttle(() => this.store.sendView(this.currentViewPayload()), 70);
-    this.sendViewT();
-    if (!this.saveViewD) this.saveViewD = debounce(() => this.saveFollow(true), 700);
-    if (now) this.saveFollow(true); else this.saveViewD();
+    if (!this.isTeacher || this.assign || !this.fl.on || !this.pageId) return;
+    if (!this.sendViewT) this.sendViewT = throttle(() => { if (this.fl.on) this.store.sendView(this.currentViewPayload()); }, 33);
+    if (now) this.store.sendView(this.currentViewPayload()); else this.sendViewT();
+    if (!this.saveViewD) this.saveViewD = debounce(() => this.saveFollow(), 1200);
+    if (now) this.saveFollow(); else this.saveViewD();
   }
 
-  async saveFollow(on) {
-    const f = { ...(this.store.board.follow || {}), ...this.currentViewPayload(), on };
+  // the saved copy (for a student who arrives later or reconnects)
+  async saveFollow() {
+    if (!this.fl.on) return;
+    const f = { ...this.fl, ...this.currentViewPayload() };
     this.store.board.follow = f;
     const { error } = await this.sb.from('boards').update({ follow: f }).eq('id', this.store.boardId);
     if (error) console.warn(error);
   }
 
-  async toggleFollow() {
-    const on = !(this.store.board.follow && this.store.board.follow.on);
-    const f = { ...this.currentViewPayload(), on, seq: Date.now() };
-    this.store.board.follow = f; this.updateTopState();
+  followDialog() {
+    const cur = this.fl.on ? (this.fl.lock ? 'lock' : 'follow') : 'off';
+    const opt = (mode, title, text) => h('button', { class: 'btn ' + (cur === mode ? 'primary' : ''), style: { display: 'block', width: '100%', textAlign: 'left', marginBottom: '10px', padding: '12px 16px' }, onclick: () => { m.close(); this.setFollow(mode); } },
+      h('b', { style: { display: 'block', fontSize: '18px' } }, title + (cur === mode ? '  (now)' : '')), h('span', { style: { fontWeight: 400, fontSize: '15px' } }, text));
+    const m = modal({ title: 'Students see my screen', body: h('div', null,
+      opt('follow', 'Follow me', 'Students see what you see: the page, zoom and moving around. They can look away and tap "Back to teacher" to come back.'),
+      opt('lock', 'Exactly my screen (locked)', 'Students cannot zoom, move or turn the page. They always see your view while you teach.'),
+      opt('off', 'Off', 'Students look around freely.')) });
+  }
+
+  async setFollow(mode) {
+    const on = mode !== 'off';
+    this.fl = { on, lock: mode === 'lock', seq: Date.now() };
+    this.updateTopState();
+    const f = { ...this.fl, ...this.currentViewPayload() };
+    this.store.board.follow = f;
     const { error } = await this.sb.from('boards').update({ follow: f }).eq('id', this.store.boardId);
     if (error) toast(friendlyError(error), 'bad');
-    else toast(on ? 'Students now see what you see. They can tap "Back to teacher\'s view" after moving away.' : 'Students can look around freely again.');
+    else toast(mode === 'lock' ? 'Students now see exactly your screen. They cannot move it.' : on ? 'Students now see what you see. They can tap "Back to teacher" after looking away.' : 'Students can look around freely again.');
     if (on) this.store.sendView(this.currentViewPayload());
   }
 
@@ -1478,17 +1524,19 @@ export class BoardView {
 
   // ---- gestures
   startPan(e) {
+    if (this.viewLocked) return;
     this.userMoved(); this.autoFit = false;
     this.pan = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty, moved: false, t: performance.now() };
     this.stage.classList.add('panning');
   }
-  startPanFrom(pt) { this.userMoved(); this.pan = { x: pt.x, y: pt.y, tx: this.view.tx, ty: this.view.ty, moved: true }; this.stage.classList.add('panning'); }
+  startPanFrom(pt) { if (this.viewLocked) return; this.userMoved(); this.pan = { x: pt.x, y: pt.y, tx: this.view.tx, ty: this.view.ty, moved: true }; this.stage.classList.add('panning'); }
   updatePan(e) {
     const p = this.pan, dx = e.clientX - p.x, dy = e.clientY - p.y;
     if (!p.moved && Math.hypot(dx, dy) < 6) return;
     p.moved = true; this.view.tx = p.tx + dx; this.view.ty = p.ty + dy; p.over = this.overY(this.view.ty, this.view.s); this.applyView(); this.showOver(p.over);
   }
   startGesture() {
+    if (this.viewLocked) return;
     this.userMoved(); this.autoFit = false; this.pan = null;
     const [a, b] = [...this.pointers.values()], r = this.stage.getBoundingClientRect();
     this.g = { cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, v: { ...this.view }, sx: (a.x + b.x) / 2, sy: (a.y + b.y) / 2, t: performance.now(), swiped: false };
@@ -1502,7 +1550,7 @@ export class BoardView {
     this.applyView(); this.showOver(g.over);
   }
   onWheel(e) {
-    e.preventDefault(); this.userMoved(); this.autoFit = false;
+    e.preventDefault(); if (this.viewLocked) return; this.userMoved(); this.autoFit = false;
     if (e.ctrlKey || e.metaKey) { const p = this.stagePt(e); this.zoomAt(Math.exp(-e.deltaY * 0.012), p.x, p.y); return; }
     const now = performance.now(), over = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? this.overY(this.view.ty - e.deltaY, this.view.s) : 0;
     this.view.tx -= e.deltaX; this.view.ty -= e.deltaY; this.applyView();

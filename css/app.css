@@ -1157,3 +1157,5 @@ input, textarea, select { font-size: max(16px, 1em); }
 .rvm-page:hover { border-color: var(--orange); outline: 2px solid var(--orange); }
 .rvm-page canvas { display: block; width: 100%; height: auto; }
 .rvm-page .num { position: absolute; left: 0; bottom: 0; background: var(--ink); color: #fff; font-size: 11px; font-weight: 600; padding: 0 5px; }
+
+.view-locked .zoom-pill { display: none !important; }
