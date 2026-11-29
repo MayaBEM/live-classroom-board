@@ -988,6 +988,7 @@ export class BoardView {
     this.remoteLast = v;
     this.pendV = v; this.pendForce = this.pendForce || force;
     if (this.rafR) return;
+    if (document.hidden) { this.pendV = null; this.pendForce = false; this.applyRemoteView(v, force); return; }     // (a hidden tab gets no screen refreshes: do it now)
     this.rafR = requestAnimationFrame(() => {      // at most once per screen refresh, always the newest view
       this.rafR = 0; const pv = this.pendV, pf = this.pendForce; this.pendV = null; this.pendForce = false;
       if (this.following && pv) this.applyRemoteView(pv, pf);
