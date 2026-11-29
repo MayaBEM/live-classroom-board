@@ -1156,6 +1156,16 @@ export class BoardView {
     if (this.isTeacher && !this.assign && this.tool !== 'laser' && !e.target.closest('.zoom-pill, .sel-bar')) { this._hvOff = true; this.store.sendLaser({ page: this.pageId, off: true }); }     // writing starts: the pointer ring goes away (the writing itself shows)
     if (e.target.closest('.text-editor, .banner')) return;
     if (e.pointerType === 'mouse' && e.button > 1) return;
+    if (this.endT) {
+      const near = e.pointerType === 'touch' && this.lastEnd && Math.hypot(e.clientX - this.lastEnd.x, e.clientY - this.lastEnd.y) < 40;
+      if (near && this.cur) {      // the stylus lost contact for a moment and is back: the same line goes on
+        clearTimeout(this.endT); this.endT = 0;
+        try { this.stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+        this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: 'touch' }); this.downAt = { x: e.clientX, y: e.clientY, p: this.toPage(e), moved: true };
+        return;
+      }
+      this.endPending();            // a new line: close the old one first
+    }
     if (e.pointerType === 'pen') {
       pencil.pen();
       // the pencil wins over a hand that landed first: forget those fingers (and any stroke, zoom or pan they started)
@@ -1290,6 +1300,10 @@ export class BoardView {
     }
     if (this.suppress) { if (!this.pointers.size) this.suppress = false; return; }
     const t = this.tool, da = this.downAt; this.downAt = null;
+    // A plain stylus (or a finger) can lose contact for a moment when it is pressed lightly. Wait a beat: if it lands again right there, it is the same line.
+    if (e.pointerType === 'touch' && this.cur && !this.curByPen && (t === 'pen' || t === 'highlighter') && this.cur.data.p.length >= 6 && !this.pointers.size && !this.straight) {
+      this.lastEnd = { x: e.clientX, y: e.clientY }; clearTimeout(this.endT); this.endT = setTimeout(() => this.endPending(), 110); return;
+    }
     if (cancelled && this.cur && this.curByPen && e.pointerType === 'pen' && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && this.cur.data.p.length >= 6) cancelled = false;     // the system interrupted the pencil: what was written stays
     if (cancelled) { this.cur = null; this.clearStroke(); this.requestLive(); return; }
     if (this.cur && (t === 'pen' || t === 'highlighter')) {
@@ -1335,6 +1349,16 @@ export class BoardView {
     return [{ x: x1 + vx / sp * ext, y: y1 + vy / sp * ext }];
   }
   // one finger of the other hand put down while the pencil is drawing: the line becomes straight (start of the line to the pencil)
+  // the line written by a finger or stylus is closed (saved) a moment after it was lifted
+  endPending() {
+    clearTimeout(this.endT); this.endT = 0;
+    const t = this.tool;
+    if (this.cur && !this.curByPen && (this.cur.type === 'pen' || this.cur.type === 'highlighter')) {
+      const d = this.cur.data, stride = d.pr ? 3 : 2;
+      d.p = simplify(d.p, stride, 0.3).map(v => Math.round(v * 20) / 20);
+      this.finishCur();
+    }
+  }
   cancelHold() { clearTimeout(this.holdT); this.holdPt = null; }
   // A finger that stays down (about a quarter of a second) makes a line straight: the line being drawn right now,
   // or the line that was just finished (within 3 seconds). A quick tap, a drag, or a second finger (undo / redo / zoom) does not.
@@ -1366,7 +1390,7 @@ export class BoardView {
     this.store.updateData(o.id, after); this.pushUndo({ t: 'edit', id: o.id, before, after });
     this.renderInk(); this.thumbDirty(this.pageId);
   }
-  cancelCurrent() { this.cur = null; this.downAt = null; this.finishErase(); this.clearStroke(); this.requestLive(); }
+  cancelCurrent() { clearTimeout(this.endT); this.endT = 0; this.cur = null; this.downAt = null; this.finishErase(); this.clearStroke(); this.requestLive(); }
 
   finishCur() {
     const c = this.cur; this.cur = null;
