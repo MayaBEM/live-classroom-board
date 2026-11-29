@@ -1003,12 +1003,10 @@ export class BoardView {
     this.lastKey = key;
     if (v.page !== this.pageId) this.setPage(v.page, { keepView: true });
     const pg = this.store.pages.find(p => p.id === v.page), { w, h } = this.stageSize(), top = this.insetTop(), bot = this.insetBottom(), ah = Math.max(60, h - top - bot);
-    // show the part of the page the teacher is looking at (fits phones and tablets too)
-    const x0 = Math.max(0, v.cx - v.vw / 2), x1 = Math.min(1000, v.cx + v.vw / 2);
-    const y0 = Math.max(0, v.cy - v.vh / 2), y1 = Math.min(pg.h, v.cy + v.vh / 2);
-    const iw = Math.max(50, x1 - x0), ih = Math.max(50, y1 - y0), pad = w < 600 ? 8 : 20;
-    const s = clamp(Math.min((w - pad * 2) / iw, (ah - pad * 2) / ih), MIN_S, MAX_S);
-    this.view = { s, tx: w / 2 - (x0 + iw / 2) * s, ty: top + ah / 2 - (y0 + ih / 2) * s };
+    // show exactly the part of the page the teacher is looking at; a screen of another shape shows all of it, as large as fits
+    const iw = Math.max(50, v.vw), ih = Math.max(50, v.vh);
+    const s = clamp(Math.min(w / iw, ah / ih), MIN_S, MAX_S);
+    this.view = { s, tx: w / 2 - v.cx * s, ty: top + ah / 2 - v.cy * s };
     this.autoFit = false; this.applyView(true);
   }
 
