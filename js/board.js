@@ -812,10 +812,13 @@ export class BoardView {
   replan() {
     if (!this.page) return;
     const qb = this.wantQ();
-    if (qb !== this.qb) { this.qb = qb; this.sizeCanvases(); this.renderBase(); this.renderInk(); this.renderLive(); return; }
     const pl = this.inkPlan(), vr = this.visRect();
     const keep = Math.abs(pl.q - this.q) < 0.01 && pl.full === this.regFull && (pl.full || this.covers(this.reg, vr, 0.06 * (vr.x1 - vr.x0)));
-    if (!keep) { this.applyPlan(pl); this.renderInk(); this.renderLive(); }
+    if (qb === this.qb && keep) return;
+    const baseChanged = qb !== this.qb; this.qb = qb;
+    this.applyPlan(pl);                                  // (this also resizes the page picture when its own resolution changed)
+    if (baseChanged) this.renderBase();
+    this.renderInk(); this.renderLive();
   }
   sizeCanvases() {
     const pg = this.page; if (!pg) return;
