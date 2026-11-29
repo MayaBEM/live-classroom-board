@@ -95,7 +95,7 @@ export class ReviewView {
     const ps = this.people(), sub = ps.filter(p => p.submitted_at).length, on = ps.filter(p => !p.submitted_at && this.isOnline(p)).length;
     const nj = this.notJoined().length;
     const item = (n, label) => h('div', { class: 'rv-stat' }, h('b', null, n), h('span', null, label));
-    this.elSummary.replaceChildren(item(ps.length, 'joined'), item(sub, 'submitted'), item(on, 'working now'), item(ps.length - sub - on, 'not submitted'), nj ? item(nj, 'not joined yet') : null);
+    this.elSummary.replaceChildren(...[item(ps.length, 'joined'), item(sub, 'submitted'), item(on, 'working now'), item(ps.length - sub - on, 'not submitted'), nj ? item(nj, 'not joined yet') : null].filter(Boolean));
   }
 
   renderTools() {
