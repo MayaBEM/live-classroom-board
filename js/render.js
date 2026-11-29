@@ -200,7 +200,9 @@ export function drawObject(ctx, o, opts = {}) {
       lines.forEach((ln, i) => ctx.fillText(ln, d.x, d.y + i * d.fs * TEXT_LH + d.fs * 0.1));
       break;
     }
-    case 'stamp': drawStamp(ctx, d); break;
+    case 'stamp':
+      if (d.f === 2) { ctx.globalAlpha = (opts.alpha || 1) * 0.55; ctx.globalCompositeOperation = 'multiply'; }     // see-through: like a highlighter, the child's writing under it stays readable
+      drawStamp(ctx, d); break;
     case 'image': {
       const e = imgEntry(o);
       if (e.ok) ctx.drawImage(e.img, d.x, d.y, d.w, d.h); else { ctx.fillStyle = '#E8EDF2'; ctx.fillRect(d.x, d.y, d.w, d.h); }
@@ -216,7 +218,7 @@ export function drawObject(ctx, o, opts = {}) {
 // Pictures, stickers, tape and highlighting sit UNDER the writing: pictures, stickers and tape first (in the order they were put down), then highlighters, then everything else (pen, text, shapes, stamps)
 export const DECOR = o => o.type === 'image' || o.type === 'sticker' || o.type === 'tape';
 // highlighting (and see-through shapes) is multiplied onto the paper, so the words under it stay black
-export const HLAYER = o => o.type === 'highlighter' || ((o.type === 'rect' || o.type === 'ellipse') && !!o.data && o.data.f === 2);
+export const HLAYER = o => o.type === 'highlighter' || ((o.type === 'rect' || o.type === 'ellipse' || o.type === 'stamp') && !!o.data && o.data.f === 2);
 export const UNDER = o => DECOR(o) || HLAYER(o);
 export function drawObjects(ctx, objs, skipId) {
   const list = objs.filter(o => !o.deleted && o.id !== skipId);
