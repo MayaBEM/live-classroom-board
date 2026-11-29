@@ -174,7 +174,7 @@ export class BoardView {
     s.addEventListener('pointermove', e => this.onMove(e));
     s.addEventListener('pointerup', e => this.onUp(e));
     s.addEventListener('pointercancel', e => this.onUp(e, true));
-    s.addEventListener('pointerleave', e => { if (this.tool === 'laser' && this.isTeacher && !this.pointers.size) this.store.sendLaser({ page: this.pageId, off: true }); });
+    s.addEventListener('pointerleave', e => { if (this.isTeacher && !this.assign && !this.pointers.size) { this._hvOff = true; this.store.sendLaser({ page: this.pageId, off: true }); } });
     s.addEventListener('wheel', e => this.onWheel(e), { passive: false });
     s.addEventListener('contextmenu', e => e.preventDefault());
     this.tick = setInterval(() => this.renderStatusTime(), 5000);
@@ -900,7 +900,7 @@ export class BoardView {
   renderLive() {
     const c = this.cLive, ctx = this.liveCtx(), q = this.q, now = performance.now();
     // while one line is being written and nothing else is moving, only the small patch around the tip is cleared and redrawn (a big canvas is slow to clear every frame)
-    const simple = !!this.cur && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && !this.ghosts.size && !this.laserPts.length;
+    const simple = !!this.cur && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && !this.ghosts.size && !this.laserPts.length && !this.hoverPt;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (simple && this._tipBox) ctx.clearRect(this._tipBox.x, this._tipBox.y, this._tipBox.w, this._tipBox.h); else ctx.clearRect(0, 0, c.width, c.height);
     this._tipBox = null;
@@ -923,19 +923,29 @@ export class BoardView {
         if (simple) this._tipBox = this.tipBox(this.cur, this.pred);
       } else drawObject(ctx, this.cur);
     } else if (this.strokeDirty) this.clearStroke();
-    // laser
+    // laser (sizes are in screen pixels, so the pointer stays small however far the page is zoomed)
     this.laserPts = this.laserPts.filter(p => now - p.t < 900);
+    const k = 1 / (this.view.s || 1);
     if (this.laserPts.length) {
       const L = this.laserPts, last = L[L.length - 1];
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       for (let i = 1; i < L.length; i++) {
         const a = 1 - (now - L[i].t) / 900;
-        ctx.strokeStyle = `rgba(220,38,38,${Math.max(0, a) * 0.8})`; ctx.lineWidth = 8;
+        ctx.strokeStyle = `rgba(220,38,38,${Math.max(0, a) * 0.8})`; ctx.lineWidth = 3.5 * k;
         ctx.beginPath(); ctx.moveTo(L[i - 1].x, L[i - 1].y); ctx.lineTo(L[i].x, L[i].y); ctx.stroke();
       }
       const fade = clamp(1 - (now - last.t) / 900, 0, 1);
-      ctx.fillStyle = `rgba(220,38,38,${fade})`; ctx.beginPath(); ctx.arc(last.x, last.y, 13, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = `rgba(255,255,255,${fade})`; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = `rgba(220,38,38,${fade})`; ctx.beginPath(); ctx.arc(last.x, last.y, 5.5 * k, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = `rgba(255,255,255,${fade})`; ctx.lineWidth = 1.5 * k; ctx.stroke();
+      again = true;
+    }
+    // the teacher's mouse (or hovering pencil) while not writing: a small ring that follows it
+    if (this.hoverPt && now - this.hoverPt.t > 4000) this.hoverPt = null;
+    if (this.hoverPt) {
+      const hp = this.hoverPt, f = clamp(1 - (now - hp.t - 3000) / 1000, 0, 1);
+      ctx.fillStyle = `rgba(37,99,235,${0.28 * f})`; ctx.strokeStyle = `rgba(37,99,235,${0.95 * f})`; ctx.lineWidth = 1.8 * k;
+      ctx.beginPath(); ctx.arc(hp.x, hp.y, 6 * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = `rgba(255,255,255,${f})`; ctx.beginPath(); ctx.arc(hp.x, hp.y, 1.6 * k, 0, Math.PI * 2); ctx.fill();
       again = true;
     }
     if (again || this.cur) this.requestLive();
@@ -1075,7 +1085,8 @@ export class BoardView {
 
   onLaser(p) {
     if (!p || p.page !== this.pageId) return;
-    if (p.off) { this.laserPts = []; this.requestLive(); return; }
+    if (p.off) { this.laserPts = []; this.hoverPt = null; this.requestLive(); return; }
+    if (p.hv) { this.hoverPt = { x: p.x, y: p.y, t: performance.now() }; this.requestLive(); return; }
     this.laserPts.push({ x: p.x, y: p.y, t: performance.now() });
     this.requestLive();
   }
@@ -1099,6 +1110,7 @@ export class BoardView {
 
   onDown(e) {
     if (!this.page) return;
+    if (this.isTeacher && !this.assign && this.tool !== 'laser' && !e.target.closest('.zoom-pill, .sel-bar')) { this._hvOff = true; this.store.sendLaser({ page: this.pageId, off: true }); }     // writing starts: the pointer ring goes away (the writing itself shows)
     if (e.target.closest('.text-editor, .banner')) return;
     if (e.pointerType === 'mouse' && e.button > 1) return;
     if (e.pointerType === 'pen') {
@@ -1152,7 +1164,8 @@ export class BoardView {
     if (e.pointerType === 'pen' && this.pointers.has(e.pointerId)) pencil.pen();     // (a pencil only hovering over the screen does not count: fingers must still work then)
     const pt = this.pointers.get(e.pointerId);
     if (!pt) {
-      if (this.tool === 'laser' && this.isTeacher && this.page && e.pointerType === 'mouse') this.laserMove(this.toPage(e));
+      if (this.isTeacher && !this.assign && this.page && e.pointerType === 'mouse' && !e.target.closest('.zoom-pill, .sel-bar')) { if (this.tool === 'laser') this.laserMove(this.toPage(e)); else this.hoverMove(this.toPage(e)); }
+      else if (this.isTeacher && !this.assign && this.page && e.pointerType === 'pen' && this.tool !== 'laser') this.hoverMove(this.toPage(e));
       return;
     }
     pt.x = e.clientX; pt.y = e.clientY;
@@ -1333,6 +1346,13 @@ export class BoardView {
     this._ss();
   }
 
+  // the teacher's mouse (or hovering pencil): students see where it is, even when nothing is being written
+  hoverMove(p) {
+    if (this.privateMode) return;
+    this._hvOff = false;
+    if (!this._sh) this._sh = throttle(q => !this._hvOff && this.store.sendLaser({ page: this.pageId, x: q.x, y: q.y, hv: 1 }), 30);
+    this._sh(p);
+  }
   laserMove(p) {
     this.laserPts.push({ x: p.x, y: p.y, t: performance.now() }); this.requestLive();
     if (!this._sl) this._sl = throttle(q => this.store.sendLaser({ page: this.pageId, x: q.x, y: q.y }), 30);
