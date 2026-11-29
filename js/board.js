@@ -81,7 +81,7 @@ export class BoardView {
     this.pageId = null; this.view = { s: 1, tx: 0, ty: 0 }; this.q = 1; this.autoFit = true;
     this.undoStack = []; this.redoStack = []; this.pointers = new Map();
     this.ghosts = new Map(); this.laserPts = []; this.cur = null; this.editor = null; this.hiddenId = null;
-    this.following = false; this.followSeq = null; this.lastT = 0; this.lastKey = ''; this.remoteLast = null; this.fl = this.isTeacher ? { ...((st.board && st.board.follow) || {}) } : null; this.online = new Map(); this.panel = null; this.focusPerson = null;
+    this.following = false; this.followSeq = null; this.lastT = 0; this.lastKey = ''; this.remoteLast = null; this.fl = this.isTeacher ? { ...((store.board && store.board.follow) || {}) } : null; this.online = new Map(); this.panel = null; this.focusPerson = null;
     this.tap = new TwoFingerTap(); this.palmAt = -1e9; this.imgSel = null; this.imgDrag = null; this.sel = new Set(); this.selDrag = null; this.lasso = null; this.pageSel = null; try { this.shapeFill = Math.min(2, Math.max(0, parseInt(localStorage.getItem('bem-shape-fill') || '0', 10) || 0)); } catch (e) { this.shapeFill = 0; } this.recentColors = loadRecent();
     this.eraseMode = (() => { try { return localStorage.getItem('bem-erase-mode') === 'whole' ? 'whole' : 'part'; } catch (e) { return 'part'; } })(); this.eraseSizeIdx = 1; this.popOpen = true; this.stickerKind = 'bunny'; this.stickerGroup = 'cute'; this.tapeKind = 'gingham'; this.eraseIds = null; this.eraseAdd = null; this.eraseLast = null; this.baseTok = 0; this.thumbs = new Map(); this.thumbQueue = []; this.thumbBusy = 0;
     this.participants = []; this.spaceDown = false;
