@@ -1160,10 +1160,17 @@ export class BoardView {
       pencil.pen();
       // the pencil wins over a hand that landed first: forget those fingers (and any stroke, zoom or pan they started)
       for (const [id, p] of [...this.pointers]) if (p.type === 'touch') this.pointers.delete(id);
+      if (this.cur && this.curByPen && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && this.cur.data.p.length >= 6) { this.finishCur(); this.downAt = null; }     // the last pencil line never got its 'lifted': keep it, do not throw it away
       if (this.g || this.pan || this.cur) { this.g = null; this.pan = null; this.stage.classList.remove('panning'); this.cancelCurrent(); this.suppress = false; }
       this.tap.reset();
     } else if (e.pointerType === 'touch' && this.penActive()) { this.armStraight(e); return; }     // a resting hand while the pencil writes is ignored; one finger HELD down on purpose makes the line straight
     else if (e.pointerType === 'touch') this.armStraight(e);                                         // ... and so does one finger held down just after the line was drawn
+    if (e.pointerType === 'touch') {
+      // a whole palm (a big contact) is never a finger; and a second touch that lands while a line is already being written (by a finger or a plain stylus) is the resting hand, not a zoom
+      const wide = (e.width || 0) > 90 || (e.height || 0) > 90;
+      const writing = !!this.cur && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && !this.curByPen && this.cur.data.p.length >= 8 && performance.now() - (this.strokeStartedAt || 0) > 250;
+      if (wide || writing) { this.armStraight(e); return; }
+    }
     try { this.stage.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
     if (this.editor) { const wasText = this.tool === 'text'; this.commitEditor(); if (wasText) this.skipTextOpen = true; }
@@ -1283,6 +1290,7 @@ export class BoardView {
     }
     if (this.suppress) { if (!this.pointers.size) this.suppress = false; return; }
     const t = this.tool, da = this.downAt; this.downAt = null;
+    if (cancelled && this.cur && this.curByPen && e.pointerType === 'pen' && (this.cur.type === 'pen' || this.cur.type === 'highlighter') && this.cur.data.p.length >= 6) cancelled = false;     // the system interrupted the pencil: what was written stays
     if (cancelled) { this.cur = null; this.clearStroke(); this.requestLive(); return; }
     if (this.cur && (t === 'pen' || t === 'highlighter')) {
       const d = this.cur.data, stride = d.pr ? 3 : 2;
